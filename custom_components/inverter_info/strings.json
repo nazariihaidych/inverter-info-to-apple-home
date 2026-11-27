@@ -1,0 +1,78 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Inverter power flow — core sensors",
+        "description": "Pick the sensors for each node. Roles accept multiple entities, which are summed (e.g. two MPPT strings → total solar).",
+        "data": {
+          "name": "Camera name",
+          "pv": "Solar power (W/kW)",
+          "batt": "Battery power (W/kW)",
+          "soc": "Battery state of charge (%)",
+          "grid": "Grid power (W/kW)",
+          "load": "Home / load power (W/kW)",
+          "invert_batt": "Invert battery sign (+ = discharge)",
+          "invert_grid": "Invert grid sign (+ = import)",
+          "stale_seconds": "Seconds before data is shown as stale",
+          "stream_fps": "Live-view frames per second"
+        }
+      },
+      "extras": {
+        "title": "Optional extras",
+        "description": "All optional — leave blank to hide. These add pills, today's totals, grid status and the outage schedule panel.",
+        "data": {
+          "inv_state": "Inverter state (text)",
+          "inv_fault": "Inverter fault code/text",
+          "inv_temp": "Inverter temperature",
+          "grid_on": "Grid connected (binary_sensor on/off)",
+          "grid_v": "Grid AC voltage",
+          "load_v": "Home/output AC voltage",
+          "import_today": "Grid import today (kWh)",
+          "load_today": "Home consumption today (kWh)",
+          "batt_temp": "Battery temperature (°C)",
+          "pv_today": "Solar yield today (kWh)",
+          "outage_state": "Outage schedule state",
+          "outage_off": "Outage schedule: next power-off",
+          "outage_on": "Outage schedule: next power-on"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Inverter power flow — core sensors",
+        "data": {
+          "name": "Camera name",
+          "pv": "Solar power (W/kW)",
+          "batt": "Battery power (W/kW)",
+          "soc": "Battery state of charge (%)",
+          "grid": "Grid power (W/kW)",
+          "load": "Home / load power (W/kW)",
+          "invert_batt": "Invert battery sign (+ = discharge)",
+          "invert_grid": "Invert grid sign (+ = import)",
+          "stale_seconds": "Seconds before data is shown as stale",
+          "stream_fps": "Live-view frames per second"
+        }
+      },
+      "extras": {
+        "title": "Optional extras",
+        "data": {
+          "inv_state": "Inverter state (text)",
+          "inv_fault": "Inverter fault code/text",
+          "inv_temp": "Inverter temperature",
+          "grid_on": "Grid connected (binary_sensor on/off)",
+          "grid_v": "Grid AC voltage",
+          "load_v": "Home/output AC voltage",
+          "import_today": "Grid import today (kWh)",
+          "load_today": "Home consumption today (kWh)",
+          "batt_temp": "Battery temperature (°C)",
+          "pv_today": "Solar yield today (kWh)",
+          "outage_state": "Outage schedule state",
+          "outage_off": "Outage schedule: next power-off",
+          "outage_on": "Outage schedule: next power-on"
+        }
+      }
+    }
+  }
+}

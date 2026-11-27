@@ -1,0 +1,175 @@
+"""Camera platform: renders the inverter power-flow diagram from HA sensors."""
+from __future__ import annotations
+
+import asyncio
+import time
+
+from aiohttp import web
+from homeassistant.components.camera import Camera
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.entity import DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_state_change_event
+
+from . import render
+from .const import (
+    CONF_INVERT_BATT,
+    CONF_INVERT_GRID,
+    CONF_NAME,
+    CONF_STALE_SECONDS,
+    CONF_STREAM_FPS,
+    DEFAULT_NAME,
+    DEFAULT_STALE_SECONDS,
+    DEFAULT_STREAM_FPS,
+    DOMAIN,
+    EXTRA_KEYS,
+    ROLE_KEYS,
+)
+
+
+class NoState(Exception):
+    """A sensor exists but has no usable numeric state (unavailable/unknown)."""
+
+
+def _to_watts(raw, unit):
+    """Parse a HA state string to watts; kW is scaled, bad states raise NoState."""
+    raw = str(raw).strip()
+    if raw.lower() in ("", "unavailable", "unknown", "none"):
+        raise NoState(repr(raw))
+    try:
+        v = float(raw)
+    except ValueError as err:
+        raise NoState(repr(raw)) from err
+    return v * 1000 if unit == "kW" else v
+
+
+async def async_setup_entry(
+    hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
+) -> None:
+    """Set up the inverter-flow camera from a config entry."""
+    async_add_entities([InverterFlowCamera(entry)])
+
+
+class InverterFlowCamera(Camera):
+    """A locally-rendered MJPEG camera showing the inverter power flow."""
+
+    _attr_has_entity_name = False
+    _attr_icon = "mdi:transmission-tower"
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        super().__init__()
+        data = {**entry.data, **entry.options}
+        self._entry = entry
+        self._attr_name = data.get(CONF_NAME, DEFAULT_NAME)
+        self._attr_unique_id = entry.entry_id
+        self.content_type = "image/jpeg"
+
+        # role -> list of entity_ids (summed); extra_key -> single entity_id
+        self._roles: dict[str, list[str]] = {
+            role: list(data.get(role, []) or []) for role in ROLE_KEYS
+        }
+        self._extras: dict[str, str] = {
+            key: data[key] for key in EXTRA_KEYS if data.get(key)
+        }
+        self._invert_batt = bool(data.get(CONF_INVERT_BATT, False))
+        self._invert_grid = bool(data.get(CONF_INVERT_GRID, False))
+        self._stale_seconds = float(data.get(CONF_STALE_SECONDS, DEFAULT_STALE_SECONDS))
+        self._fps = float(data.get(CONF_STREAM_FPS, DEFAULT_STREAM_FPS)) or DEFAULT_STREAM_FPS
+
+        self._last_good: dict[str, float] = {}   # last-good value per role
+        self._last_ts: float = 0.0               # epoch of last good refresh
+
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)},
+            name=self._attr_name,
+            manufacturer="Inverter Info to Apple Home",
+            model="Power-flow camera",
+        )
+
+    @property
+    def _all_entity_ids(self) -> list[str]:
+        ids = {e for eids in self._roles.values() for e in eids}
+        ids |= set(self._extras.values())
+        return sorted(ids)
+
+    async def async_added_to_hass(self) -> None:
+        """Re-render when any watched entity changes (keeps snapshots fresh)."""
+        ids = self._all_entity_ids
+        if ids:
+            self.async_on_remove(
+                async_track_state_change_event(self.hass, ids, self._state_changed)
+            )
+
+    @callback
+    def _state_changed(self, _event) -> None:
+        self.async_write_ha_state()
+
+    def _collect(self) -> tuple[dict, dict, float, bool]:
+        """Read current states into the (values, extras, ts, stale) render inputs.
+
+        Mirrors the standalone app's last-good behaviour: a flaky/unavailable
+        sensor keeps its previous value and only that role is skipped, instead
+        of blanking the whole diagram.
+        """
+        now = time.time()
+        got_any = False
+        for role, eids in self._roles.items():
+            total, ok = 0.0, False
+            for eid in eids:
+                st = self.hass.states.get(eid)
+                if st is None:
+                    continue
+                try:
+                    total += _to_watts(st.state, st.attributes.get("unit_of_measurement"))
+                    ok = True
+                except NoState:
+                    continue
+            if ok:
+                self._last_good[role] = total
+                got_any = True
+        if got_any:
+            self._last_ts = now
+
+        v = dict(self._last_good)
+        if self._invert_batt and "batt" in v:
+            v["batt"] = -v["batt"]
+        if self._invert_grid and "grid" in v:
+            v["grid"] = -v["grid"]
+
+        ex = {}
+        for key, eid in self._extras.items():
+            st = self.hass.states.get(eid)
+            ex[key] = st.state if st is not None else None
+
+        stale = (now - self._last_ts) > self._stale_seconds if self._last_ts else True
+        return v, ex, self._last_ts, stale
+
+    async def async_camera_image(
+        self, width: int | None = None, height: int | None = None
+    ) -> bytes | None:
+        """Return a single rendered JPEG frame (used by snapshots & HomeKit)."""
+        v, ex, ts, stale = self._collect()
+        return await self.hass.async_add_executor_job(render.render, v, ex, ts, stale)
+
+    async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse:
+        """Stream continuously so the flow comets animate in the HA live view."""
+        response = web.StreamResponse()
+        response.content_type = "multipart/x-mixed-replace; boundary=frame"
+        await response.prepare(request)
+        period = 1.0 / self._fps
+        try:
+            while True:
+                t0 = time.time()
+                v, ex, ts, stale = self._collect()
+                jpg = await self.hass.async_add_executor_job(render.render, v, ex, ts, stale)
+                await response.write(
+                    b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
+                    % len(jpg)
+                    + jpg
+                    + b"\r\n"
+                )
+                await asyncio.sleep(max(0.0, period - (time.time() - t0)))
+        except (asyncio.CancelledError, ConnectionResetError, ConnectionError):
+            pass
+        return response
