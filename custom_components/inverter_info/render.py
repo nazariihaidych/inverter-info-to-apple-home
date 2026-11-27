@@ -50,8 +50,13 @@ NW, NH = 340, 168
 NODE_PAD = {"pv": 68, "batt": 82, "grid": 180, "load": 180}
 HUB_PAD = 66
 
-ICON_PX = 66
+DOT_SPACING = 55          # target px between flow comets (same gap on every line)
+PILL_DX = 72              # horizontal offset of the hub status/temperature pills
+
+ICON_PX = 66              # battery + fallback size
+BIG_ICON_PX = 78          # solar / grid / home — a touch larger
 HUB_PX = 92
+ICON_PX_BY_KEY = {"pv": BIG_ICON_PX, "grid": BIG_ICON_PX, "load": BIG_ICON_PX, "batt": ICON_PX}
 
 
 def _load_icon(name, px=ICON_PX):
@@ -64,8 +69,10 @@ def _load_icon(name, px=ICON_PX):
     return im.resize((px, px), Image.LANCZOS)
 
 
-ICONS = {"pv": _load_icon("solar"), "grid": _load_icon("grid"),
-         "load": _load_icon("home"), "batt": _load_icon("battery")}
+ICONS = {"pv": _load_icon("solar", ICON_PX_BY_KEY["pv"]),
+         "grid": _load_icon("grid", ICON_PX_BY_KEY["grid"]),
+         "load": _load_icon("home", ICON_PX_BY_KEY["load"]),
+         "batt": _load_icon("battery", ICON_PX_BY_KEY["batt"])}
 HUB_ICON = _load_icon("inverter", HUB_PX)
 
 
@@ -159,7 +166,8 @@ def node(d, img, key, label, value, sub=None, sub2=None, sub_fill=SUB, sub_font=
     d.text((x, y - 87), label, font=F_LBL, fill=C[key], anchor="mm")
     icon = ICONS.get(key)
     if icon is not None:
-        img.paste(icon, (int(x - ICON_PX / 2), int(y - 31 - ICON_PX / 2)), icon)
+        iw, ih = icon.size
+        img.paste(icon, (int(x - iw / 2), int(y - 31 - ih / 2)), icon)
     d.text((x, y + 34), value, font=fit(d, value, F_VAL, maxw), fill=TXT, anchor="mm")
     sub_y = 76
     if mid_pill:                               # coloured pill centred under the power value
@@ -193,12 +201,13 @@ def node_h(d, img, key, name, value, sub=None, soc=None, sub_fill=SUB, sub_font=
     x, y = POS[key]
     cy = y - 25                              # header centre
     icon = ICONS.get(key)
+    iw, ih = icon.size if icon is not None else (ICON_PX, ICON_PX)
     vf = fit(d, value, F_VAL, 300)
     block = max(d.textlength(value, font=vf), d.textlength(name, font=F_LBL))
-    left = x - (ICON_PX + 20 + block) / 2    # centre the icon+text cluster on x
+    left = x - (iw + 20 + block) / 2         # centre the icon+text cluster on x
     if icon is not None:
-        img.paste(icon, (int(left), int(cy - ICON_PX / 2)), icon)
-    tx = left + ICON_PX + 20
+        img.paste(icon, (int(left), int(cy - ih / 2)), icon)
+    tx = left + iw + 20
     d.text((tx, cy - 19), name, font=F_LBL, fill=C[key], anchor="lm")
     d.text((tx, cy + 19), value, font=vf, fill=TXT, anchor="lm")
     if sub:
@@ -291,9 +300,11 @@ def render(v, ex, ts, stale):
             # comets: a bright head travels toward the destination so direction is clear
             (x0, y0), (x1, y1) = (p_node, p_hub) if inward else (p_hub, p_node)
             dx, dy = x1 - x0, y1 - y0
+            seg = math.hypot(dx, dy) or 1.0
+            ndots = max(1, round(seg / DOT_SPACING))   # constant gap on every line length
             r, glow = 8, 5                             # white head + glow halo (no trail)
-            for c in range(3):                         # 3 dots spaced along the line
-                t = (phase + c / 3) % 1
+            for c in range(ndots):
+                t = (phase + c / ndots) % 1
                 x, y = x0 + dx * t, y0 + dy * t
                 d.ellipse((x - r - glow, y - r - glow, x + r + glow, y + r + glow), fill=GLOW[k])
                 d.ellipse((x - r, y - r, x + r, y + r), fill=TXT)
@@ -309,11 +320,11 @@ def render(v, ex, ts, stale):
     st = str(ex.get("inv_state") or "").strip()
     if not st or st.lower() in ("unavailable", "unknown", "none"):
         st = "No data" if stale else ("Fault" if faulted else "OK")
-    corner_pill(d, INV[0] + 56, INV[1] - 54, st, sc)
-    # inverter temperature pill at the hub bottom-left
+    corner_pill(d, INV[0] + PILL_DX, INV[1] - 54, st, sc)
+    # inverter temperature pill at the hub bottom-left (mirrors the status pill)
     inv_temp = numf(ex.get("inv_temp"))
     if inv_temp is not None:
-        corner_pill(d, INV[0] - 56, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
+        corner_pill(d, INV[0] - PILL_DX, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
     if faulted:
         label = f"Fault: {str(ex.get('inv_fault')).strip()}"
         pf = fit(d, label, F_SM, hubw - 24)
