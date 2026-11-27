@@ -329,10 +329,10 @@ def render(v, ex, ts, stale, labels=None):
     if not st or st.lower() in ("unavailable", "unknown", "none"):
         st = "No data" if stale else ("Fault" if faulted else "OK")
     corner_pill(d, INV[0] + PILL_DX, INV[1] - 54, st, sc)
-    # inverter temperature pill, same horizontal spot as the status pill (hub right)
+    # inverter temperature pill — original hub bottom-left spot (status pill untouched)
     inv_temp = numf(ex.get("inv_temp"))
     if inv_temp is not None:
-        corner_pill(d, INV[0] + PILL_DX, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
+        corner_pill(d, INV[0] - 56, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
     if faulted:
         label = f"Fault: {str(ex.get('inv_fault')).strip()}"
         pf = fit(d, label, F_SM, hubw - 24)
