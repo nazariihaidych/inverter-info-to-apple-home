@@ -24,3 +24,7 @@ jobs:
       - uses: hacs/action@main
         with:
           category: integration
+          # "brands" requires the domain to be registered in home-assistant/brands.
+          # That's only needed to submit to the HACS *default store*; a custom-repo
+          # install works without it. Drop this ignore once brand assets are added.
+          ignore: brands
