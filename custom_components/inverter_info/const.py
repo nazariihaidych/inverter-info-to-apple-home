@@ -58,3 +58,13 @@ CONF_STREAM_FPS = "stream_fps"
 DEFAULT_NAME = "Inverter Power Flow"
 DEFAULT_STALE_SECONDS = 15
 DEFAULT_STREAM_FPS = 2
+
+# --- editable on-diagram labels -------------------------------------------
+# config key -> (render label key, default English text)
+LABEL_FIELDS = {
+    "label_title": ("title", "Power Flow"),
+    "label_pv": ("pv", "Solar"),
+    "label_grid": ("grid", "Grid"),
+    "label_load": ("load", "Home"),
+    "label_batt": ("batt", "Battery"),
+}

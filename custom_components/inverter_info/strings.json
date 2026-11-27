@@ -17,6 +17,17 @@
           "stream_fps": "Live-view frames per second"
         }
       },
+      "labels": {
+        "title": "Display names",
+        "description": "Rename the title and node labels shown on the diagram (e.g. translate them). Leave a field blank to hide that label.",
+        "data": {
+          "label_title": "Title (top-left)",
+          "label_pv": "Solar node label",
+          "label_grid": "Grid node label",
+          "label_load": "Home node label",
+          "label_batt": "Battery node label"
+        }
+      },
       "extras": {
         "title": "Optional extras",
         "description": "All optional — leave blank to hide. These add pills, today's totals, grid status and the outage schedule panel.",
@@ -53,6 +64,16 @@
           "invert_grid": "Invert grid sign (+ = import)",
           "stale_seconds": "Seconds before data is shown as stale",
           "stream_fps": "Live-view frames per second"
+        }
+      },
+      "labels": {
+        "title": "Display names",
+        "data": {
+          "label_title": "Title (top-left)",
+          "label_pv": "Solar node label",
+          "label_grid": "Grid node label",
+          "label_load": "Home node label",
+          "label_batt": "Battery node label"
         }
       },
       "extras": {

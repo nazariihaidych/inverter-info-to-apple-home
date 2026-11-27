@@ -24,6 +24,7 @@ from .const import (
     DEFAULT_STREAM_FPS,
     DOMAIN,
     EXTRA_KEYS,
+    LABEL_FIELDS,
     ROLE_KEYS,
 )
 
@@ -71,6 +72,11 @@ class InverterFlowCamera(Camera):
         }
         self._extras: dict[str, str] = {
             key: data[key] for key in EXTRA_KEYS if data.get(key)
+        }
+        # editable on-diagram labels (fall back to the English defaults)
+        self._labels = {
+            rkey: data.get(ckey, default)
+            for ckey, (rkey, default) in LABEL_FIELDS.items()
         }
         self._invert_batt = bool(data.get(CONF_INVERT_BATT, False))
         self._invert_grid = bool(data.get(CONF_INVERT_GRID, False))
@@ -166,7 +172,9 @@ class InverterFlowCamera(Camera):
     ) -> bytes | None:
         """Return a single rendered JPEG frame (used by snapshots & HomeKit)."""
         v, ex, ts, stale = self._collect()
-        return await self.hass.async_add_executor_job(render.render, v, ex, ts, stale)
+        return await self.hass.async_add_executor_job(
+            render.render, v, ex, ts, stale, self._labels
+        )
 
     async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse:
         """Stream continuously so the flow comets animate in the HA live view."""
@@ -178,7 +186,9 @@ class InverterFlowCamera(Camera):
             while True:
                 t0 = time.time()
                 v, ex, ts, stale = self._collect()
-                jpg = await self.hass.async_add_executor_job(render.render, v, ex, ts, stale)
+                jpg = await self.hass.async_add_executor_job(
+                    render.render, v, ex, ts, stale, self._labels
+                )
                 await response.write(
                     b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
                     % len(jpg)

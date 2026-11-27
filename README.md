@@ -45,6 +45,8 @@ blank in the config flow and that bit is simply hidden.
 4. In the config flow, pick your sensors:
    - **Core:** Solar, Battery, Battery SOC, Grid, Home power. Each role accepts
      **multiple** entities (summed — e.g. `sensor.pv1 + sensor.pv2`).
+   - **Display names (optional):** rename the title and the Solar/Grid/Home/Battery
+     labels — e.g. translate them. Leave a field blank to hide that label.
    - **Extras (optional):** voltages, today's totals, inverter state/fault/temp,
      battery temp, grid-connected binary sensor, outage schedule.
 5. If an arrow points the wrong way, enable **Invert battery** / **Invert grid**

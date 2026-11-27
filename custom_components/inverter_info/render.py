@@ -51,7 +51,12 @@ NODE_PAD = {"pv": 68, "batt": 82, "grid": 180, "load": 180}
 HUB_PAD = 66
 
 DOT_SPACING = 55          # target px between flow comets (same gap on every line)
+DOT_SPEED = 30            # comet travel speed in px/sec (same on every line length)
 PILL_DX = 72              # horizontal offset of the hub status/temperature pills
+
+# Node/title labels, overridable per config entry (see camera / config flow).
+DEFAULT_LABELS = {"title": "Power Flow", "pv": "Solar", "grid": "Grid",
+                  "load": "Home", "batt": "Battery"}
 
 ICON_PX = 66              # battery + fallback size
 BIG_ICON_PX = 78          # solar / grid / home — a touch larger
@@ -274,7 +279,7 @@ def outage_panel(d, ex):
         d.text((cx, top + 78), l3, font=f3, fill=SUB, anchor="mm")
 
 
-def render(v, ex, ts, stale):
+def render(v, ex, ts, stale, labels=None):
     """Draw one frame and return JPEG bytes.
 
     v     -- {"pv","batt","grid","load","soc"} in watts / percent (inversions
@@ -282,7 +287,9 @@ def render(v, ex, ts, stale):
     ex    -- extras snapshot (raw HA state strings keyed by role; see const.EXTRA_KEYS).
     ts    -- epoch seconds of the most recent value update (0 if never).
     stale -- True when the data is considered stale (drives the "NO DATA" state).
+    labels -- optional {"title","pv","grid","load","batt"} display-name overrides.
     """
+    lbl = {**DEFAULT_LABELS, **(labels or {})}
     img = Image.new("RGB", (W, H), BG)
     d = ImageDraw.Draw(img)
     pv, batt, grid, load = (v.get(k, 0.0) for k in ("pv", "batt", "grid", "load"))
@@ -290,7 +297,7 @@ def render(v, ex, ts, stale):
 
     # key -> (watts, flows toward inverter?)
     flows = {"pv": (pv, True), "batt": (batt, batt > 0), "grid": (grid, grid > 0), "load": (load, False)}
-    phase = (time.time() * 0.15) % 1.0         # slow drift (wall-clock, never locks to dot spacing)
+    now = time.time()
     for k, (w, inward) in flows.items():
         active = abs(w) >= 20 and not stale
         # trim both ends so the line floats between the node's icon/text and the hub
@@ -302,6 +309,7 @@ def render(v, ex, ts, stale):
             dx, dy = x1 - x0, y1 - y0
             seg = math.hypot(dx, dy) or 1.0
             ndots = max(1, round(seg / DOT_SPACING))   # constant gap on every line length
+            phase = (now * DOT_SPEED / seg) % 1.0      # constant px/sec regardless of length
             r, glow = 8, 5                             # white head + glow halo (no trail)
             for c in range(ndots):
                 t = (phase + c / ndots) % 1
@@ -321,10 +329,10 @@ def render(v, ex, ts, stale):
     if not st or st.lower() in ("unavailable", "unknown", "none"):
         st = "No data" if stale else ("Fault" if faulted else "OK")
     corner_pill(d, INV[0] + PILL_DX, INV[1] - 54, st, sc)
-    # inverter temperature pill at the hub bottom-left (mirrors the status pill)
+    # inverter temperature pill, same horizontal spot as the status pill (hub right)
     inv_temp = numf(ex.get("inv_temp"))
     if inv_temp is not None:
-        corner_pill(d, INV[0] - PILL_DX, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
+        corner_pill(d, INV[0] + PILL_DX, INV[1] + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
     if faulted:
         label = f"Fault: {str(ex.get('inv_fault')).strip()}"
         pf = fit(d, label, F_SM, hubw - 24)
@@ -333,11 +341,11 @@ def render(v, ex, ts, stale):
                             15, fill="#3a0f0f", outline=RED, width=1)
         d.text((INV[0], py), label, font=pf, fill=RED, anchor="mm")
 
-    d.text((48, 44), "Power Flow", font=F_TITLE, fill=TXT, anchor="lm")
+    d.text((48, 44), lbl["title"], font=F_TITLE, fill=TXT, anchor="lm")
 
     # Solar: horizontal header + today's yield (a total -> dim grey)
     pv_today = numf(ex.get("pv_today"))
-    node_h(d, img, "pv", "Solar", pw(pv),
+    node_h(d, img, "pv", lbl["pv"], pw(pv),
            f"Today {pe(pv_today)}" if pv_today is not None else None)
 
     # Grid: status (accent/red, bold) + voltage pill, and today's energy with a
@@ -349,7 +357,7 @@ def render(v, ex, ts, stale):
     grid_total = f"{arrow} Today {pe(imp_today)}" if imp_today is not None else None
     grid_v = numf(ex.get("grid_v"))
     gpill = (f"{grid_v:.0f} V", volt_color(grid_v)) if grid_v is not None else None
-    node(d, img, "grid", "Grid", pw(grid),
+    node(d, img, "grid", lbl["grid"], pw(grid),
          "Offline" if grid_off else gstatus, grid_total,
          sub_fill=RED if grid_off else C["grid"], sub_font=F_SMB, sub_pill=gpill)
 
@@ -357,14 +365,14 @@ def render(v, ex, ts, stale):
     load_today = numf(ex.get("load_today"))
     load_v = numf(ex.get("load_v"))
     hpill = (f"{load_v:.0f} V", volt_color(load_v)) if load_v is not None else None
-    node(d, img, "load", "Home", pw(load),
+    node(d, img, "load", lbl["load"], pw(load),
          f"Today {pe(load_today)}" if load_today is not None else None, mid_pill=hpill)
 
     # Battery: status line (SOC % · state · temp, accent + bold) plus SOC bar
     bstate = "Discharging" if batt > 20 else "Charging" if batt < -20 else "Idle"
     batt_temp = numf(ex.get("batt_temp"))
     bsub = f"{soc:.0f}%  ·  {bstate}" + (f"  ·  {batt_temp:.0f}°C" if batt_temp is not None else "")
-    node_h(d, img, "batt", "Battery", pw(batt), bsub, soc=soc,
+    node_h(d, img, "batt", lbl["batt"], pw(batt), bsub, soc=soc,
            sub_fill=C["batt"], sub_font=F_SMB)
 
     outage_panel(d, ex)                      # power-outage schedule above Grid (if configured)

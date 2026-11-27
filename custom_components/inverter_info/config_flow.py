@@ -19,6 +19,7 @@ from .const import (
     DEFAULT_STREAM_FPS,
     DOMAIN,
     EXTRA_KEYS,
+    LABEL_FIELDS,
     ROLE_KEYS,
 )
 
@@ -41,6 +42,13 @@ def _roles_schema(d: dict[str, Any]) -> vol.Schema:
     fields[vol.Optional(
         CONF_STREAM_FPS, default=d.get(CONF_STREAM_FPS, DEFAULT_STREAM_FPS)
     )] = vol.Coerce(float)
+    return vol.Schema(fields)
+
+
+def _labels_schema(d: dict[str, Any]) -> vol.Schema:
+    fields: dict[Any, Any] = {}
+    for ckey, (_rkey, default) in LABEL_FIELDS.items():
+        fields[vol.Optional(ckey, default=d.get(ckey, default))] = str
     return vol.Schema(fields)
 
 
@@ -75,8 +83,14 @@ class InverterInfoConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if user_input is not None:
             # keep booleans/numbers even when falsy; only strip empty entity lists
             self._data.update(user_input)
-            return await self.async_step_extras()
+            return await self.async_step_labels()
         return self.async_show_form(step_id="user", data_schema=_roles_schema({}))
+
+    async def async_step_labels(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._data.update(user_input)   # keep as-is (empty = blank that label)
+            return await self.async_step_extras()
+        return self.async_show_form(step_id="labels", data_schema=_labels_schema({}))
 
     async def async_step_extras(self, user_input: dict[str, Any] | None = None):
         if user_input is not None:
@@ -106,8 +120,14 @@ class InverterInfoOptionsFlow(config_entries.OptionsFlow):
     async def async_step_init(self, user_input: dict[str, Any] | None = None):
         if user_input is not None:
             self._data.update(user_input)
-            return await self.async_step_extras()
+            return await self.async_step_labels()
         return self.async_show_form(step_id="init", data_schema=_roles_schema(self._current()))
+
+    async def async_step_labels(self, user_input: dict[str, Any] | None = None):
+        if user_input is not None:
+            self._data.update(user_input)
+            return await self.async_step_extras()
+        return self.async_show_form(step_id="labels", data_schema=_labels_schema(self._current()))
 
     async def async_step_extras(self, user_input: dict[str, Any] | None = None):
         if user_input is not None:
