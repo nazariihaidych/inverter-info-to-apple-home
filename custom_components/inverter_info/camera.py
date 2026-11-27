@@ -95,11 +95,27 @@ class InverterFlowCamera(Camera):
 
     async def async_added_to_hass(self) -> None:
         """Re-render when any watched entity changes (keeps snapshots fresh)."""
+        # expose this camera to the MJPEG view so HomeKit's ffmpeg can pull a stream
+        self.hass.data[DOMAIN]["cameras"][self._entry.entry_id] = self
         ids = self._all_entity_ids
         if ids:
             self.async_on_remove(
                 async_track_state_change_event(self.hass, ids, self._state_changed)
             )
+
+    async def async_will_remove_from_hass(self) -> None:
+        self.hass.data.get(DOMAIN, {}).get("cameras", {}).pop(self._entry.entry_id, None)
+
+    async def stream_source(self) -> str:
+        """Return a local, token-free MJPEG URL for HomeKit/ffmpeg to transcode.
+
+        Points at 127.0.0.1 on HA's own HTTP port so the ffmpeg subprocess (same
+        host) can always reach it without auth, DNS or TLS in the way. If you run
+        Home Assistant with TLS bound directly on that port, override the stream
+        source in the HomeKit `entity_config` instead.
+        """
+        port = self.hass.http.server_port
+        return f"http://127.0.0.1:{port}/api/inverter_info/{self._entry.entry_id}/stream.mjpg"
 
     @callback
     def _state_changed(self, _event) -> None:

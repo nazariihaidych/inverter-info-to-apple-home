@@ -57,10 +57,42 @@ blank in the config flow and that bit is simply hidden.
 
 ## Show it in Apple Home
 
-Add the created camera (default **Inverter Power Flow**) to the **HomeKit Bridge**
-integration (or a dedicated HomeKit accessory), then open **Apple Home**. Apple
-Home shows the rendered frame as a camera tile/snapshot; the HA live view
-animates the flow comets.
+Add the created camera (default **Inverter Power Flow**) to HomeKit, then open
+**Apple Home**.
+
+HomeKit cameras are streaming devices: HA runs **ffmpeg** against the camera's
+stream source and transcodes to H.264. This integration publishes a token-free
+local MJPEG endpoint and exposes it as the camera's `stream_source`, so ffmpeg
+has something to pull — no Generic Camera middleman needed. MJPEG can't be
+stream-copied, so set `video_codec: libx264`:
+
+```yaml
+# configuration.yaml
+homekit:
+  - name: Inverter Flow HA        # a name not used by any existing accessory
+    port: 21082                   # a free port
+    mode: accessory               # a camera pairs best as its own accessory
+    filter:
+      include_entities:
+        - camera.inverter_power_flow
+    entity_config:
+      camera.inverter_power_flow:
+        video_codec: libx264      # MJPEG → H.264 (can't be "copy")
+        support_audio: false
+        max_fps: 2
+        max_width: 1280
+        max_height: 720
+```
+
+Restart HA, then scan the pairing QR in **Apple Home → Add Accessory**. The
+diagram appears as a camera tile; the HA live view also animates the flow comets.
+
+**Requirements / gotchas**
+- **ffmpeg must be available** (built into HA OS / the official Container image).
+- If a pairing attempt failed before, remove the half-added accessory from Apple
+  Home and delete the HomeKit entry in HA before retrying ("can't be added").
+- "Camera can't be reached" means ffmpeg got no stream — check that ffmpeg exists
+  and that HA's HTTP port isn't TLS-only on `127.0.0.1` (see note in `camera.py`).
 
 ---
 
