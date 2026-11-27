@@ -135,7 +135,7 @@ class InverterFlowCamera(Camera):
         of blanking the whole diagram.
         """
         now = time.time()
-        got_any = False
+        newest = 0.0            # most recent real sensor update among valid roles
         for role, eids in self._roles.items():
             total, ok = 0.0, False
             for eid in eids:
@@ -145,13 +145,14 @@ class InverterFlowCamera(Camera):
                 try:
                     total += _to_watts(st.state, st.attributes.get("unit_of_measurement"))
                     ok = True
+                    # track when HA last wrote this state, not when we rendered
+                    newest = max(newest, st.last_updated.timestamp())
                 except NoState:
                     continue
             if ok:
                 self._last_good[role] = total
-                got_any = True
-        if got_any:
-            self._last_ts = now
+        if newest:
+            self._last_ts = newest
 
         v = dict(self._last_good)
         if self._invert_batt and "batt" in v:
