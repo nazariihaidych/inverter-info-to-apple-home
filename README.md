@@ -9,6 +9,8 @@ Point the HomeKit integration at that camera and the diagram shows up in
 your HA sensors ──> Inverter Info camera entity ──> HomeKit ──> Apple Home
 ```
 
+[![Validate](https://github.com/nazariihaidych/inverter-info-to-apple-home/actions/workflows/validate.yml/badge.svg)](https://github.com/nazariihaidych/inverter-info-to-apple-home/actions/workflows/validate.yml)
+
 This is the integration-native successor to the standalone Docker/MJPEG app:
 no container, no long-lived token, no extra port. The integration reads HA
 state directly and renders in-process with Pillow.
