@@ -192,20 +192,26 @@ def fault_active(s):
         "0", "0.0", "", "no fault", "none", "unknown", "unavailable", "ok", "normal")
 
 
-def gen_present(v, ex):
-    """True when a generator is configured (power role or any gen_* extra)."""
-    if numf(v.get("gen")) is not None:
-        return True
-    return bool(ex.get("gen_on")) or numf(ex.get("gen_v")) is not None \
-        or numf(ex.get("gen_today")) is not None
-
-
 def gen_connected(ex):
     """True when the generator binary_sensor reports on (None if unconfigured)."""
     s = ex.get("gen_on")
-    if s is None:
+    if s is None or str(s).strip().lower() in ("", "unavailable", "unknown", "none"):
         return None
     return str(s).strip().lower() in ("on", "true", "1", "1.0", "running", "connected")
+
+
+def gen_present(v, ex):
+    """True when the generator should be drawn: configured AND not switched off.
+
+    If the generator binary_sensor is configured it rules — hidden when it
+    reports off. Otherwise the node appears whenever any gen_* value exists."""
+    conn = gen_connected(ex)
+    if conn is False:
+        return False                         # explicitly off -> hide entirely
+    if conn is True:
+        return True
+    return numf(v.get("gen")) is not None or numf(ex.get("gen_v")) is not None \
+        or numf(ex.get("gen_today")) is not None
 
 
 PAD = 20  # inner horizontal padding of a card
@@ -314,22 +320,19 @@ def hm(dt):
     return dt.astimezone().strftime("%H:%M")
 
 
-def outage_panel(d, ex, lang="en"):
-    """Compact power-outage schedule panel above the Grid node (if data exists):
-    when power will go off / come back, plus the next outage time and duration."""
+def _outage_info(ex, lang):
+    """Shared outage state -> (status_colour, label, line2, line3) or None if hidden."""
     state = str(ex.get("outage_state") or "").strip().lower()
     if state in ("", "unavailable", "unknown", "none"):
-        return
+        return None
     off_dt, on_dt = parse_dt(ex.get("outage_off")), parse_dt(ex.get("outage_on"))
     is_out = state in ("planned_outage", "emergency", "outage")
     if not is_out and off_dt is None:
-        return                               # power on and nothing scheduled -> hide panel
+        return None                          # power on and nothing scheduled -> hide
     sc = RED if state == "emergency" else ORANGE if is_out else LIVE
     label_key = {"normal": "power_on", "planned_outage": "planned_outage",
                  "emergency": "emergency_outage"}.get(state)
     label = tr(lang, label_key) if label_key else state.replace("_", " ").title()
-    cx, maxw = POS["grid"][0], NW - 2 * PAD
-    # primary line (what the user wants first) + secondary (next outage / duration)
     if is_out:
         l2 = tr(lang, "back_at", t=hm(on_dt)) if on_dt else tr(lang, "reconnection_unknown")
         l3 = tr(lang, "next_at", t=hm(off_dt)) if (off_dt and (not on_dt or off_dt > on_dt)) else None
@@ -337,6 +340,17 @@ def outage_panel(d, ex, lang="en"):
         l2 = tr(lang, "off_at", t=hm(off_dt)) if off_dt else tr(lang, "no_outage")
         dur = (on_dt - off_dt).total_seconds() / 3600 if (off_dt and on_dt and on_dt > off_dt) else None
         l3 = tr(lang, "duration", d=f"{dur:g}") if dur else None
+    return sc, label, l2, l3
+
+
+def outage_panel(d, ex, lang="en"):
+    """Compact power-outage schedule panel above the Grid node (if data exists):
+    when power will go off / come back, plus the next outage time and duration."""
+    info = _outage_info(ex, lang)
+    if info is None:
+        return
+    sc, label, l2, l3 = info
+    cx, maxw = POS["grid"][0], NW - 2 * PAD
     lf = fit(d, label, F_SMB.font_variant(size=19), maxw - 24)
     f2 = fit(d, l2, F_SM, maxw)
     f3 = fit(d, l3, F_SM, maxw) if l3 else None
@@ -502,13 +516,23 @@ def _render_standard(img, d, v, ex, ts, stale, lbl, lang):
 
 # ---- simple theme (the first-app card-block layout) -----------------------
 
-def _simple_card(d, key, label, value, sub=None, soc=None):
+def _simple_card(d, key, label, value, sub=None, soc=None, volt=None):
     x, y = POS[key]
     box = (x - NW / 2, y - NH / 2, x + NW / 2, y + NH / 2)
     d.rounded_rectangle(box, 28, fill=CARD)
     d.text((x, y - 46), label, font=F_LBL, fill=C[key], anchor="mm")
     d.text((x, y), value, font=fit(d, value, F_VAL, NW - 2 * PAD), fill=TXT, anchor="mm")
-    if sub:
+    # sub line (status) with an optional voltage pill to its right
+    if sub and volt:
+        sf = fit(d, sub, F_SM, NW - 2 * PAD - 70)
+        tw = d.textlength(sub, font=sf)
+        pw2 = d.textlength(volt[0], font=F_SMB.font_variant(size=15)) + 16
+        sx = x - (tw + 10 + pw2) / 2
+        d.text((sx, y + 42), sub, font=sf, fill=SUB, anchor="lm")
+        volt_pill(d, sx + tw + 10 + pw2 / 2, y + 42, volt[0], volt[1])
+    elif volt:
+        volt_pill(d, x, y + 42, volt[0], volt[1])
+    elif sub:
         d.text((x, y + 42), sub, font=fit(d, sub, F_SM, NW - 2 * PAD), fill=SUB, anchor="mm")
     if soc is not None:
         x0, x1, yb = box[0] + 22, box[2] - 22, box[3] - 12
@@ -521,7 +545,8 @@ def _simple_card(d, key, label, value, sub=None, soc=None):
 def _simple_gen_card(d, img, lbl, ex, gen_w):
     """Small generator card in the lower-right open space."""
     gx, gy = POS_GEN_SIMPLE
-    bw, bh = 200, 132
+    gen_v = numf(ex.get("gen_v"))
+    bw, bh = 200, (150 if gen_v is not None else 132)
     box = (gx - bw / 2, gy - bh / 2, gx + bw / 2, gy + bh / 2)
     d.rounded_rectangle(box, 24, fill=CARD)
     icon = ICONS.get("gen")
@@ -529,7 +554,10 @@ def _simple_gen_card(d, img, lbl, ex, gen_w):
         iw, ih = icon.size
         img.paste(icon, (int(gx - iw / 2), int(box[1] + 8)), icon)
     d.text((gx, box[1] + 82), lbl["gen"], font=F_SMB.font_variant(size=20), fill=C["gen"], anchor="mm")
-    d.text((gx, box[3] - 22), pw(gen_w), font=F_VAL.font_variant(size=34), fill=TXT, anchor="mm")
+    vy = box[3] - (36 if gen_v is not None else 22)
+    d.text((gx, vy), pw(gen_w), font=F_VAL.font_variant(size=34), fill=TXT, anchor="mm")
+    if gen_v is not None:
+        volt_pill(d, gx, box[3] - 14, f"{gen_v:.0f} V", volt_color(gen_v))
 
 
 def _render_simple(img, d, v, ex, ts, stale, lbl, lang):
@@ -571,10 +599,16 @@ def _render_simple(img, d, v, ex, ts, stale, lbl, lang):
     _hub(d, img, ex, stale, lang, INV[0], INV[1], pills=False)
 
     _title(d, lbl)
+    grid_v = numf(ex.get("grid_v"))
+    load_v = numf(ex.get("load_v"))
+    gpill = (f"{grid_v:.0f} V", volt_color(grid_v)) if grid_v is not None else None
+    hpill = (f"{load_v:.0f} V", volt_color(load_v)) if load_v is not None else None
+    gstatus = tr(lang, "offline") if ex.get("grid_on") == "off" else _grid_status(grid, lang)
     _simple_card(d, "pv", lbl["pv"], pw(pv))
-    _simple_card(d, "grid", lbl["grid"], pw(grid), _grid_status(grid, lang))
-    _simple_card(d, "load", lbl["load"], pw(load))
+    _simple_card(d, "grid", lbl["grid"], pw(grid), gstatus, volt=gpill)
+    _simple_card(d, "load", lbl["load"], pw(load), volt=hpill)
     _simple_card(d, "batt", lbl["batt"], pw(batt), f"{soc:.0f}%  ·  {_batt_state(batt, lang)}", soc)
+    outage_panel(d, ex, lang)                 # power-outage schedule below the Grid card
     _freshness(d, ts, stale, lang)
 
 
@@ -586,12 +620,13 @@ ZBOT = H - 24
 ZCX, ZCY = 640, (ZTOP + ZBOT) // 2
 ZGAP = 6                      # half-gap between adjacent zones
 ZRAD = 26                     # zone corner radius
-# gen zone (bottom-centre notch, shown only when a generator is configured)
-ZGEN = (ZCX - 150, ZBOT - 132, ZCX + 150, ZBOT - 6)
+ZGENW = 160                   # half-width of the central generator column
 
 
 def _quads(has_gen):
-    """Zone rectangles: (key, (x0,y0,x1,y1), content-centre)."""
+    """Zone rectangles: (key, (x0,y0,x1,y1), content-centre). When a generator is
+    present the bottom row splits into Battery | Generator | Home so the generator
+    is a full separate zone (no overlap)."""
     xl0, xl1 = ZM, ZCX - ZGAP
     xr0, xr1 = ZCX + ZGAP, W - ZM
     yt0, yt1 = ZTOP, ZCY - ZGAP
@@ -599,17 +634,33 @@ def _quads(has_gen):
     quads = [
         ("pv", (xl0, yt0, xl1, yt1)),
         ("grid", (xr0, yt0, xr1, yt1)),
-        ("batt", (xl0, yb0, xl1, yb1)),
-        ("load", (xr0, yb0, xr1, yb1)),
     ]
-    out = []
-    for key, r in quads:
-        cx = (r[0] + r[2]) / 2
-        cy = (r[1] + r[3]) / 2
-        out.append((key, r, (cx, cy)))
     if has_gen:
-        out.append(("gen", ZGEN, (ZCX, (ZGEN[1] + ZGEN[3]) / 2 + 6)))
-    return out
+        quads += [
+            ("batt", (xl0, yb0, ZCX - ZGENW - ZGAP, yb1)),
+            ("gen", (ZCX - ZGENW, yb0, ZCX + ZGENW, yb1)),
+            ("load", (ZCX + ZGENW + ZGAP, yb0, xr1, yb1)),
+        ]
+    else:
+        quads += [
+            ("batt", (xl0, yb0, xl1, yb1)),
+            ("load", (xr0, yb0, xr1, yb1)),
+        ]
+    return [(key, r, ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)) for key, r in quads]
+
+
+def _inner_edges(key, rect):
+    """Segments (far_point -> hub-nearest corner) along the zone's inner borders."""
+    x0, y0, x1, y1 = rect
+    if key == "gen":                         # top edge, converging at top-centre
+        mx = (x0 + x1) / 2
+        return [((x0, y0), (mx, y0)), ((x1, y0), (mx, y0))]
+    cx_in = x1 if abs(x1 - ZCX) < abs(x0 - ZCX) else x0
+    cy_in = y1 if abs(y1 - ZCY) < abs(y0 - ZCY) else y0
+    cx_out = x0 if cx_in == x1 else x1
+    cy_out = y0 if cy_in == y1 else y1
+    corner = (cx_in, cy_in)
+    return [((cx_out, cy_in), corner), ((cx_in, cy_out), corner)]
 
 
 def _radial_brightness(cx, cy, maxd, lo=0.10, hi=0.60):
@@ -629,32 +680,67 @@ def _radial_brightness(cx, cy, maxd, lo=0.10, hi=0.60):
 
 @lru_cache(maxsize=4)
 def _zones_base(has_gen):
-    """Static zones background: dim radial accent fills + saturated borders.
-    Cached per gen-presence (geometry/colour don't change frame to frame)."""
+    """Static zones background: dim radial accent fills only (no borders — the
+    inner borders are drawn per-frame as the animated flow tracks). Cached per
+    gen-presence (geometry/colour don't change frame to frame)."""
     base = Image.new("RGB", (W, H), BG)
     bright = _radial_brightness(ZCX, ZCY, maxd=math.hypot(W / 2, (ZBOT - ZTOP) / 2))
     bmap = Image.merge("RGB", (bright, bright, bright))
-    quads = _quads(has_gen)
-    for key, r, _c in quads:
+    for key, r, _c in _quads(has_gen):
         tint = ImageChops.multiply(Image.new("RGB", (W, H), C[key]), bmap)
         mask = Image.new("L", (W, H), 0)
         ImageDraw.Draw(mask).rounded_rectangle(r, ZRAD, fill=255)
         base.paste(tint, (0, 0), mask)
-    bd = ImageDraw.Draw(base)
-    for key, r, _c in quads:
-        bd.rounded_rectangle(r, ZRAD, outline=C[key], width=3)
     return base
 
 
-def _zone_node(d, img, key, label, value, sub, cx, cy, sub_fill=SUB):
+def _zone_node(d, img, key, label, value, cx, cy, sub=None, sub_fill=SUB, volt=None, maxw=300):
+    """Zone content: icon on the left, name over power to its right, sub below."""
     icon = ICONS.get(key)
+    iw, ih = (icon.size if icon is not None else (0, 0))
+    lf = fit(d, label, F_LBL, maxw - 90)
+    vf = fit(d, value, F_VAL, maxw - 90)
+    block = max(d.textlength(value, font=vf), d.textlength(label, font=lf))
+    gap = 18 if icon is not None else 0
+    left = cx - (iw + gap + block) / 2
+    hy = cy - 16                              # header centre
     if icon is not None:
-        iw, ih = icon.size
-        img.paste(icon, (int(cx - iw / 2), int(cy - 54 - ih / 2)), icon)
-    d.text((cx, cy - 8), label, font=F_LBL, fill=C[key], anchor="mm")
-    d.text((cx, cy + 34), value, font=fit(d, value, F_VAL, 300), fill=TXT, anchor="mm")
-    if sub:
-        d.text((cx, cy + 74), sub, font=fit(d, sub, F_SMB, 320), fill=sub_fill, anchor="mm")
+        img.paste(icon, (int(left), int(hy - ih / 2)), icon)
+    tx = left + iw + gap
+    d.text((tx, hy - 19), label, font=lf, fill=C[key], anchor="lm")
+    d.text((tx, hy + 19), value, font=vf, fill=TXT, anchor="lm")
+    sy = cy + 50
+    if sub and volt:
+        sf = fit(d, sub, F_SMB, maxw - 70)
+        tw = d.textlength(sub, font=sf)
+        pw2 = d.textlength(volt[0], font=F_SMB.font_variant(size=15)) + 16
+        sx = cx - (tw + 10 + pw2) / 2
+        d.text((sx, sy), sub, font=sf, fill=sub_fill, anchor="lm")
+        volt_pill(d, sx + tw + 10 + pw2 / 2, sy, volt[0], volt[1])
+    elif volt:
+        volt_pill(d, cx, sy, volt[0], volt[1])
+    elif sub:
+        d.text((cx, sy), sub, font=fit(d, sub, F_SMB, maxw), fill=sub_fill, anchor="mm")
+
+
+def _zone_outage(d, ex, lang, rect):
+    """Compact outage badge pinned to the bottom of the Grid zone."""
+    info = _outage_info(ex, lang)
+    if info is None:
+        return
+    sc, label, l2, _l3 = info
+    cx = (rect[0] + rect[2]) / 2
+    maxw = (rect[2] - rect[0]) - 40
+    lf = fit(d, label, F_SMB.font_variant(size=17), maxw - 70)
+    f2 = fit(d, l2, F_SM, maxw)
+    tw = d.textlength(label, font=lf)
+    cw = min(maxw, max(18 + tw, d.textlength(l2, font=f2)) + 36)
+    y0 = rect[3] - 76
+    d.rounded_rectangle((cx - cw / 2, y0, cx + cw / 2, y0 + 58), 14, fill=BG, outline=sc, width=2)
+    gx = cx - (16 + tw) / 2
+    d.ellipse((gx, y0 + 13, gx + 11, y0 + 24), fill=sc)
+    d.text((gx + 18, y0 + 18), label, font=lf, fill=sc, anchor="lm")
+    d.text((cx, y0 + 42), l2, font=f2, fill=TXT, anchor="mm")
 
 
 def _render_zones(img, d, v, ex, ts, stale, lbl, lang):
@@ -664,53 +750,54 @@ def _render_zones(img, d, v, ex, ts, stale, lbl, lang):
     has_gen = gen_present(v, ex)
 
     img.paste(_zones_base(has_gen), (0, 0))
-
     quads = {key: (r, c) for key, r, c in _quads(has_gen)}
     now = time.time()
-    hub = (ZCX, ZCY)
-    # spoke flow tracks from the hub toward each zone, with comets (moving borders)
+
+    # flow shown on the inner borders only (no cross lines): comets converge on the
+    # hub-nearest corner for inward power, radiate out for outward power.
     flows = {"pv": (pv, True), "grid": (grid, grid > 0), "batt": (batt, batt > 0),
              "load": (load, False)}
     if has_gen:
         flows["gen"] = (gen, True)
     for key, (w, inward) in flows.items():
-        _r, c = quads[key]
+        rect, _c = quads[key]
         active = abs(w) >= 20 and not stale
-        p_node, p_hub = _trim(c, hub, 92, HUB_PAD)
-        d.line([p_node, p_hub], fill=C[key] if active else CARD, width=3)
-        if active:
-            src, dst = (p_node, p_hub) if inward else (p_hub, p_node)
-            _comets(d, src, dst, C[key], GLOW[key], now)
+        for far, corner in _inner_edges(key, rect):
+            d.line([far, corner], fill=C[key] if active else CARD, width=4)
+            if active:
+                src, dst = (far, corner) if inward else (corner, far)
+                _comets(d, src, dst, C[key], GLOW[key], now)
 
-    # zone contents
+    # zone contents (icon left, name+power right, sub below)
     pv_today = numf(ex.get("pv_today"))
-    _zone_node(d, img, "pv", lbl["pv"], pw(pv),
-               f"{tr(lang, 'today')} {pe(pv_today)}" if pv_today is not None else None, *quads["pv"][1])
+    _zone_node(d, img, "pv", lbl["pv"], pw(pv), *quads["pv"][1],
+               sub=f"{tr(lang, 'today')} {pe(pv_today)}" if pv_today is not None else None, maxw=560)
 
-    gstatus = tr(lang, "offline") if ex.get("grid_on") == "off" else _grid_status(grid, lang)
-    _zone_node(d, img, "grid", lbl["grid"], pw(grid), gstatus,
-               *quads["grid"][1], sub_fill=RED if ex.get("grid_on") == "off" else C["grid"])
+    grid_off = ex.get("grid_on") == "off"
+    grid_v = numf(ex.get("grid_v"))
+    gpill = (f"{grid_v:.0f} V", volt_color(grid_v)) if grid_v is not None else None
+    gstatus = tr(lang, "offline") if grid_off else _grid_status(grid, lang)
+    _zone_node(d, img, "grid", lbl["grid"], pw(grid), *quads["grid"][1],
+               sub=gstatus, sub_fill=RED if grid_off else C["grid"], volt=gpill, maxw=560)
+    _zone_outage(d, ex, lang, quads["grid"][0])
 
     bstate = _batt_state(batt, lang)
     batt_temp = numf(ex.get("batt_temp"))
     bsub = f"{soc:.0f}%  ·  {bstate}" + (f"  ·  {batt_temp:.0f}°C" if batt_temp is not None else "")
-    _zone_node(d, img, "batt", lbl["batt"], pw(batt), bsub, *quads["batt"][1], sub_fill=C["batt"])
+    _zone_node(d, img, "batt", lbl["batt"], pw(batt), *quads["batt"][1],
+               sub=bsub, sub_fill=C["batt"], maxw=(quads["batt"][0][2] - quads["batt"][0][0] - 24))
 
-    load_today = numf(ex.get("load_today"))
-    _zone_node(d, img, "load", lbl["load"], pw(load),
-               f"{tr(lang, 'today')} {pe(load_today)}" if load_today is not None else None, *quads["load"][1])
+    load_v = numf(ex.get("load_v"))
+    hpill = (f"{load_v:.0f} V", volt_color(load_v)) if load_v is not None else None
+    _zone_node(d, img, "load", lbl["load"], pw(load), *quads["load"][1],
+               sub=f"{tr(lang, 'today')} {pe(load_today)}" if (load_today := numf(ex.get("load_today"))) is not None else None,
+               volt=hpill, maxw=(quads["load"][0][2] - quads["load"][0][0] - 24))
 
     if has_gen:
-        gcx, gcy = quads["gen"][1]
-        icon = ICONS.get("gen")
-        if icon is not None:
-            iw, ih = icon.size
-            img.paste(icon, (int(gcx - 95 - iw / 2), int(gcy - ih / 2)), icon)
-        d.text((gcx + 22, gcy - 18), lbl["gen"], font=F_SMB.font_variant(size=21), fill=C["gen"], anchor="mm")
-        d.text((gcx + 22, gcy + 18), pw(gen), font=F_VAL.font_variant(size=34), fill=TXT, anchor="mm")
         gen_v = numf(ex.get("gen_v"))
-        if gen_v is not None:
-            volt_pill(d, gcx + 108, gcy + 18, f"{gen_v:.0f} V", volt_color(gen_v))
+        genpill = (f"{gen_v:.0f} V", volt_color(gen_v)) if gen_v is not None else None
+        _zone_node(d, img, "gen", lbl["gen"], pw(gen), *quads["gen"][1],
+                   volt=genpill, maxw=(2 * ZGENW - 24))
 
     _hub(d, img, ex, stale, lang, ZCX, ZCY)
     _title(d, lbl)
