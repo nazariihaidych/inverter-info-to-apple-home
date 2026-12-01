@@ -3,14 +3,17 @@
     "step": {
       "user": {
         "title": "Inverter power flow — core sensors",
-        "description": "Pick the sensors for each node. Roles accept multiple entities, which are summed (e.g. two MPPT strings → total solar).",
+        "description": "Pick the sensors for each node. Roles accept multiple entities, which are summed (e.g. two MPPT strings → total solar). The generator is optional.",
         "data": {
           "name": "Camera name",
+          "theme": "Theme (diagram layout)",
+          "language": "Language (on-diagram text)",
           "pv": "Solar power (W/kW)",
           "batt": "Battery power (W/kW)",
           "soc": "Battery state of charge (%)",
           "grid": "Grid power (W/kW)",
           "load": "Home / load power (W/kW)",
+          "gen": "Generator power (W/kW) — optional",
           "invert_batt": "Invert battery sign (+ = discharge)",
           "invert_grid": "Invert grid sign (+ = import)",
           "stale_seconds": "Seconds before data is shown as stale",
@@ -19,18 +22,19 @@
       },
       "labels": {
         "title": "Display names",
-        "description": "Rename the title and node labels shown on the diagram (e.g. translate them). Leave a field blank to hide that label.",
+        "description": "Rename the title and node labels shown on the diagram. Leave a field blank to use the default for the selected language.",
         "data": {
           "label_title": "Title (top-left)",
           "label_pv": "Solar node label",
           "label_grid": "Grid node label",
           "label_load": "Home node label",
-          "label_batt": "Battery node label"
+          "label_batt": "Battery node label",
+          "label_gen": "Generator node label"
         }
       },
       "extras": {
         "title": "Optional extras",
-        "description": "All optional — leave blank to hide. These add pills, today's totals, grid status and the outage schedule panel.",
+        "description": "All optional — leave blank to hide. These add pills, today's totals, grid status, the outage schedule panel and the generator details.",
         "data": {
           "inv_state": "Inverter state (text)",
           "inv_fault": "Inverter fault code/text",
@@ -44,7 +48,10 @@
           "pv_today": "Solar yield today (kWh)",
           "outage_state": "Outage schedule state",
           "outage_off": "Outage schedule: next power-off",
-          "outage_on": "Outage schedule: next power-on"
+          "outage_on": "Outage schedule: next power-on",
+          "gen_on": "Generator connected/running (binary_sensor on/off)",
+          "gen_v": "Generator AC voltage",
+          "gen_today": "Generator output today (kWh)"
         }
       }
     }
@@ -55,11 +62,14 @@
         "title": "Inverter power flow — core sensors",
         "data": {
           "name": "Camera name",
+          "theme": "Theme (diagram layout)",
+          "language": "Language (on-diagram text)",
           "pv": "Solar power (W/kW)",
           "batt": "Battery power (W/kW)",
           "soc": "Battery state of charge (%)",
           "grid": "Grid power (W/kW)",
           "load": "Home / load power (W/kW)",
+          "gen": "Generator power (W/kW) — optional",
           "invert_batt": "Invert battery sign (+ = discharge)",
           "invert_grid": "Invert grid sign (+ = import)",
           "stale_seconds": "Seconds before data is shown as stale",
@@ -73,7 +83,8 @@
           "label_pv": "Solar node label",
           "label_grid": "Grid node label",
           "label_load": "Home node label",
-          "label_batt": "Battery node label"
+          "label_batt": "Battery node label",
+          "label_gen": "Generator node label"
         }
       },
       "extras": {
@@ -91,8 +102,26 @@
           "pv_today": "Solar yield today (kWh)",
           "outage_state": "Outage schedule state",
           "outage_off": "Outage schedule: next power-off",
-          "outage_on": "Outage schedule: next power-on"
+          "outage_on": "Outage schedule: next power-on",
+          "gen_on": "Generator connected/running (binary_sensor on/off)",
+          "gen_v": "Generator AC voltage",
+          "gen_today": "Generator output today (kWh)"
         }
+      }
+    }
+  },
+  "selector": {
+    "theme": {
+      "options": {
+        "simple": "Simple (cards)",
+        "standard": "Standard (default)",
+        "zones": "Zones (quadrants)"
+      }
+    },
+    "language": {
+      "options": {
+        "en": "English",
+        "uk": "Ukrainian (Українська)"
       }
     }
   }
