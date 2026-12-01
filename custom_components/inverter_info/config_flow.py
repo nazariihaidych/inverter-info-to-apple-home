@@ -11,16 +11,22 @@ from homeassistant.helpers import selector
 from .const import (
     CONF_INVERT_BATT,
     CONF_INVERT_GRID,
+    CONF_LANG,
     CONF_NAME,
     CONF_STALE_SECONDS,
     CONF_STREAM_FPS,
+    CONF_THEME,
+    DEFAULT_LANG,
     DEFAULT_NAME,
     DEFAULT_STALE_SECONDS,
     DEFAULT_STREAM_FPS,
+    DEFAULT_THEME,
     DOMAIN,
     EXTRA_KEYS,
     LABEL_FIELDS,
+    LANGS,
     ROLE_KEYS,
+    THEMES,
 )
 
 
@@ -28,9 +34,22 @@ def _entity(multiple: bool = True) -> selector.EntitySelector:
     return selector.EntitySelector(selector.EntitySelectorConfig(multiple=multiple))
 
 
+def _select(options, translation_key: str) -> selector.SelectSelector:
+    """Localisable dropdown (option labels come from the `selector` translations)."""
+    return selector.SelectSelector(
+        selector.SelectSelectorConfig(
+            options=list(options),
+            translation_key=translation_key,
+            mode=selector.SelectSelectorMode.DROPDOWN,
+        )
+    )
+
+
 def _roles_schema(d: dict[str, Any]) -> vol.Schema:
     fields: dict[Any, Any] = {
         vol.Optional(CONF_NAME, default=d.get(CONF_NAME, DEFAULT_NAME)): str,
+        vol.Optional(CONF_THEME, default=d.get(CONF_THEME, DEFAULT_THEME)): _select(THEMES, "theme"),
+        vol.Optional(CONF_LANG, default=d.get(CONF_LANG, DEFAULT_LANG)): _select(LANGS, "language"),
     }
     for role in ROLE_KEYS:
         fields[vol.Optional(role, default=d.get(role, []))] = _entity(multiple=True)

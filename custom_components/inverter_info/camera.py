@@ -16,12 +16,16 @@ from . import render
 from .const import (
     CONF_INVERT_BATT,
     CONF_INVERT_GRID,
+    CONF_LANG,
     CONF_NAME,
     CONF_STALE_SECONDS,
     CONF_STREAM_FPS,
+    CONF_THEME,
+    DEFAULT_LANG,
     DEFAULT_NAME,
     DEFAULT_STALE_SECONDS,
     DEFAULT_STREAM_FPS,
+    DEFAULT_THEME,
     DOMAIN,
     EXTRA_KEYS,
     LABEL_FIELDS,
@@ -80,6 +84,8 @@ class InverterFlowCamera(Camera):
         }
         self._invert_batt = bool(data.get(CONF_INVERT_BATT, False))
         self._invert_grid = bool(data.get(CONF_INVERT_GRID, False))
+        self._theme = data.get(CONF_THEME, DEFAULT_THEME) or DEFAULT_THEME
+        self._lang = data.get(CONF_LANG, DEFAULT_LANG) or DEFAULT_LANG
         self._stale_seconds = float(data.get(CONF_STALE_SECONDS, DEFAULT_STALE_SECONDS))
         self._fps = float(data.get(CONF_STREAM_FPS, DEFAULT_STREAM_FPS)) or DEFAULT_STREAM_FPS
 
@@ -174,7 +180,7 @@ class InverterFlowCamera(Camera):
         """Return a single rendered JPEG frame (used by snapshots & HomeKit)."""
         v, ex, ts, stale = self._collect()
         return await self.hass.async_add_executor_job(
-            render.render, v, ex, ts, stale, self._labels
+            render.render, v, ex, ts, stale, self._labels, self._theme, self._lang
         )
 
     async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse:
@@ -188,7 +194,7 @@ class InverterFlowCamera(Camera):
                 t0 = time.time()
                 v, ex, ts, stale = self._collect()
                 jpg = await self.hass.async_add_executor_job(
-                    render.render, v, ex, ts, stale, self._labels
+                    render.render, v, ex, ts, stale, self._labels, self._theme, self._lang
                 )
                 await response.write(
                     b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
