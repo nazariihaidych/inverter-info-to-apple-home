@@ -65,10 +65,12 @@ CONF_STALE_SECONDS = "stale_seconds"
 CONF_STREAM_FPS = "stream_fps"
 CONF_THEME = "theme"               # diagram layout: simple / standard / zones
 CONF_LANG = "language"             # on-diagram text language: en / uk
+CONF_BG_COLOR = "bg_color"         # canvas background colour (all themes)
 
 DEFAULT_NAME = "Inverter Power Flow"
 DEFAULT_STALE_SECONDS = 15
 DEFAULT_STREAM_FPS = 2
+DEFAULT_BG_COLOR = "#000000"       # black, matching the iOS dark-mode look
 
 # diagram layouts; "standard" keeps existing installs looking identical
 THEMES = ("simple", "standard", "zones")

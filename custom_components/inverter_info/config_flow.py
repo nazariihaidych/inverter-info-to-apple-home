@@ -9,6 +9,7 @@ from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_BG_COLOR,
     CONF_INVERT_BATT,
     CONF_INVERT_GRID,
     CONF_LANG,
@@ -28,6 +29,19 @@ from .const import (
     ROLE_KEYS,
     THEMES,
 )
+
+# default background as an [r, g, b] triple for the native colour picker
+_DEFAULT_BG_RGB = [0, 0, 0]
+
+
+def _bg_default(d: dict[str, Any]) -> list[int]:
+    """Current bg value coerced to the [r, g, b] list the colour selector wants."""
+    cur = d.get(CONF_BG_COLOR)
+    if isinstance(cur, (list, tuple)) and len(cur) == 3:
+        return [int(c) for c in cur]
+    if isinstance(cur, str) and cur.startswith("#") and len(cur) == 7:
+        return [int(cur[1:3], 16), int(cur[3:5], 16), int(cur[5:7], 16)]
+    return list(_DEFAULT_BG_RGB)
 
 
 def _entity(multiple: bool = True) -> selector.EntitySelector:
@@ -50,6 +64,7 @@ def _roles_schema(d: dict[str, Any]) -> vol.Schema:
         vol.Optional(CONF_NAME, default=d.get(CONF_NAME, DEFAULT_NAME)): str,
         vol.Optional(CONF_THEME, default=d.get(CONF_THEME, DEFAULT_THEME)): _select(THEMES, "theme"),
         vol.Optional(CONF_LANG, default=d.get(CONF_LANG, DEFAULT_LANG)): _select(LANGS, "language"),
+        vol.Optional(CONF_BG_COLOR, default=_bg_default(d)): selector.ColorRGBSelector(),
     }
     for role in ROLE_KEYS:
         fields[vol.Optional(role, default=d.get(role, []))] = _entity(multiple=True)
