@@ -176,12 +176,12 @@ def temp_color(t):
     return LIVE
 
 
-def corner_pill(d, cx, cy, text, color):
+def corner_pill(d, cx, cy, text, color, bg=BG):
     """Status-style pill (with a thin gap border) centred on (cx, cy)."""
     pf = F_SMB.font_variant(size=16)
     pw_, ph = d.textlength(text, font=pf) + 22, 26
     d.rounded_rectangle((cx - pw_ / 2 - 2, cy - ph / 2 - 2, cx + pw_ / 2 + 2, cy + ph / 2 + 2),
-                        (ph + 4) / 2, fill=BG)      # thin gap border off the hub ring
+                        (ph + 4) / 2, fill=bg)      # thin gap border off the hub ring
     d.rounded_rectangle((cx - pw_ / 2, cy - ph / 2, cx + pw_ / 2, cy + ph / 2), ph / 2, fill=color)
     d.text((cx, cy), text, font=pf, fill=(TXT if color == RED else BG), anchor="mm")
 
@@ -230,6 +230,55 @@ def _trim(a, b, pad_a, pad_b):
     L = math.hypot(dx, dy) or 1.0
     ux, uy = dx / L, dy / L
     return (a[0] + ux * pad_a, a[1] + uy * pad_a), (b[0] - ux * pad_b, b[1] - uy * pad_b)
+
+
+def _hex(c):
+    """'#rrggbb' (or 'r,g,b') -> (r, g, b) ints; black on anything unparseable."""
+    try:
+        s = str(c).strip()
+        if s.startswith("#"):
+            s = s[1:]
+            if len(s) == 3:
+                s = "".join(ch * 2 for ch in s)
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16))
+        parts = [int(float(p)) for p in s.split(",")]
+        if len(parts) == 3:
+            return tuple(max(0, min(255, p)) for p in parts)
+    except (ValueError, IndexError):
+        pass
+    return (0, 0, 0)
+
+
+def _lerp(a, b, t):
+    """Blend two RGB tuples; t in [0, 1]."""
+    return tuple(int(round(a[i] + (b[i] - a[i]) * t)) for i in range(3))
+
+
+FLOW_WAVE = 70            # wavelength of a flow pulse along the border (px)
+FLOW_SPEED = 34          # pulse travel speed (px/sec), same on every line
+
+
+def _flow_pulse(d, src, dst, color, glow, now, width=4):
+    """Flowing-pulse energy along src -> dst. A base-colour channel carries a
+    travelling pulse that is a *darker shade of the same hue* (no white) — the
+    inner-border concept is unchanged, only the fill animates as a wave."""
+    (x0, y0), (x1, y1) = src, dst
+    dx, dy = x1 - x0, y1 - y0
+    seg = math.hypot(dx, dy) or 1.0
+    base = _lerp(_hex(color), (0, 0, 0), 0.22)    # the lit border (base colour)
+    dark = _lerp(_hex(color), (0, 0, 0), 0.78)    # darker, same hue -> the pulse crest
+    d.line([src, dst], fill=base, width=width)             # base-colour channel
+    step = 5
+    n = max(2, int(seg / step))
+    phase = (now * FLOW_SPEED) % FLOW_WAVE
+    prev = (x0, y0)
+    for i in range(1, n + 1):
+        t = i / n
+        x, y = x0 + dx * t, y0 + dy * t
+        s = 0.5 + 0.5 * math.sin(2 * math.pi * ((seg * t - phase) / FLOW_WAVE))
+        s = s ** 2.4                                        # sharpen crests -> reads as flow
+        d.line([prev, (x, y)], fill=_lerp(base, dark, s), width=width)
+        prev = (x, y)
 
 
 def _comets(d, src, dst, color, glow, now, r=8, glow_r=5):
@@ -373,7 +422,7 @@ def outage_panel(d, ex, lang="en"):
 
 # ---- shared frame pieces -------------------------------------------------
 
-def _hub(d, img, ex, stale, lang, cx, cy, pills=True):
+def _hub(d, img, ex, stale, lang, cx, cy, pills=True, bg=BG):
     """Central inverter circle: ring + icon, and (optionally) the status and
     temperature pills. Returns whether a fault is active."""
     faulted = fault_active(ex.get("inv_fault"))
@@ -387,10 +436,10 @@ def _hub(d, img, ex, stale, lang, cx, cy, pills=True):
     st = str(ex.get("inv_state") or "").strip()
     if not st or st.lower() in ("unavailable", "unknown", "none"):
         st = tr(lang, "st_nodata") if stale else (tr(lang, "st_fault") if faulted else tr(lang, "st_ok"))
-    corner_pill(d, cx + PILL_DX, cy - 54, st, sc)
+    corner_pill(d, cx + PILL_DX, cy - 54, st, sc, bg=bg)
     inv_temp = numf(ex.get("inv_temp"))
     if inv_temp is not None:
-        corner_pill(d, cx - 56, cy + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp))
+        corner_pill(d, cx - 56, cy + 54, f"{inv_temp:.0f}°C", temp_color(inv_temp), bg=bg)
     return faulted
 
 
@@ -445,7 +494,7 @@ def _gen_node(d, img, lbl, ex, gen_w, stale, now, lang):
 
 # ---- standard theme (the default; the previous single layout) -------------
 
-def _render_standard(img, d, v, ex, ts, stale, lbl, lang):
+def _render_standard(img, d, v, ex, ts, stale, lbl, lang, bg=BG):
     pv, batt, grid, load = (v.get(k, 0.0) for k in ("pv", "batt", "grid", "load"))
     soc = v.get("soc", 0.0)
     gen = numf(v.get("gen")) or 0.0
@@ -466,7 +515,7 @@ def _render_standard(img, d, v, ex, ts, stale, lbl, lang):
     if has_gen:
         _gen_node(d, img, lbl, ex, gen, stale, now, lang)
 
-    faulted = _hub(d, img, ex, stale, lang, INV[0], INV[1])
+    faulted = _hub(d, img, ex, stale, lang, INV[0], INV[1], bg=bg)
     hubw = 480            # open space between the Grid/Home nodes
     if faulted:
         label = f"{tr(lang, 'fault')}: {str(ex.get('inv_fault')).strip()}"
@@ -560,7 +609,7 @@ def _simple_gen_card(d, img, lbl, ex, gen_w):
         volt_pill(d, gx, box[3] - 14, f"{gen_v:.0f} V", volt_color(gen_v))
 
 
-def _render_simple(img, d, v, ex, ts, stale, lbl, lang):
+def _render_simple(img, d, v, ex, ts, stale, lbl, lang, bg=BG):
     pv, batt, grid, load = (v.get(k, 0.0) for k in ("pv", "batt", "grid", "load"))
     soc = v.get("soc", 0.0)
     gen = numf(v.get("gen")) or 0.0
@@ -596,7 +645,7 @@ def _render_simple(img, d, v, ex, ts, stale, lbl, lang):
         d.line([p_node, p_hub], fill=CARD if abs(gen) < 20 or stale else C["gen"], width=3)
         _simple_gen_card(d, img, lbl, ex, gen)
 
-    _hub(d, img, ex, stale, lang, INV[0], INV[1], pills=False)
+    _hub(d, img, ex, stale, lang, INV[0], INV[1], pills=False, bg=bg)
 
     _title(d, lbl)
     grid_v = numf(ex.get("grid_v"))
@@ -614,19 +663,28 @@ def _render_simple(img, d, v, ex, ts, stale, lbl, lang):
 
 # ---- zones theme (quadrant layout around the hub) -------------------------
 
-ZM = 24                       # outer margin
-ZTOP = 86                     # below the title
-ZBOT = H - 24
+ZM = 0                        # outer margin — zones bleed to the camera edges
+ZTOP = 0                      # no title band: zones start at the very top
+ZBOT = H
 ZCX, ZCY = 640, (ZTOP + ZBOT) // 2
-ZGAP = 6                      # half-gap between adjacent zones
-ZRAD = 26                     # zone corner radius
-ZGENW = 160                   # half-width of the central generator column
+ZGAP = 10                     # half-gap between adjacent zones (the flow channel)
+ZRAD = 0                      # square corners (full-screen zones, no rounding)
+
+# generator "goblet": a central bottom block (body) joined to the inverter by a
+# narrow neck/trunk. Battery and Home stay full side-quadrants that meet under
+# the hub, so each still connects to the inverter beside the neck.
+GEN_BODY_HW = 170             # half-width of the generator body
+GEN_NECK_HW = 32              # half-width of the neck/trunk
+GEN_BODY_TOP = ZCY + 130      # where the neck flares into the body
+GEN_RAD = 14                  # body corner radius (top corners read as a goblet)
+GEN_GAP = 2 * ZGAP            # goblet gap ring == the gap between the other zones
 
 
 def _quads(has_gen):
-    """Zone rectangles: (key, (x0,y0,x1,y1), content-centre). When a generator is
-    present the bottom row splits into Battery | Generator | Home so the generator
-    is a full separate zone (no overlap)."""
+    """Zone rectangles: (key, (x0,y0,x1,y1), content-centre). Battery and Home are
+    always the full bottom side-quadrants (they meet under the hub). When present,
+    the Generator is a central goblet overlaid on top — its rect here is the body
+    block, used only for content placement; its shape is drawn in `_gen_overlay`."""
     xl0, xl1 = ZM, ZCX - ZGAP
     xr0, xr1 = ZCX + ZGAP, W - ZM
     yt0, yt1 = ZTOP, ZCY - ZGAP
@@ -634,27 +692,17 @@ def _quads(has_gen):
     quads = [
         ("pv", (xl0, yt0, xl1, yt1)),
         ("grid", (xr0, yt0, xr1, yt1)),
+        ("batt", (xl0, yb0, xl1, yb1)),
+        ("load", (xr0, yb0, xr1, yb1)),
     ]
     if has_gen:
-        quads += [
-            ("batt", (xl0, yb0, ZCX - ZGENW - ZGAP, yb1)),
-            ("gen", (ZCX - ZGENW, yb0, ZCX + ZGENW, yb1)),
-            ("load", (ZCX + ZGENW + ZGAP, yb0, xr1, yb1)),
-        ]
-    else:
-        quads += [
-            ("batt", (xl0, yb0, xl1, yb1)),
-            ("load", (xr0, yb0, xr1, yb1)),
-        ]
+        quads.append(("gen", (ZCX - GEN_BODY_HW, GEN_BODY_TOP, ZCX + GEN_BODY_HW, ZBOT)))
     return [(key, r, ((r[0] + r[2]) / 2, (r[1] + r[3]) / 2)) for key, r in quads]
 
 
 def _inner_edges(key, rect):
     """Segments (far_point -> hub-nearest corner) along the zone's inner borders."""
     x0, y0, x1, y1 = rect
-    if key == "gen":                         # top edge, converging at top-centre
-        mx = (x0 + x1) / 2
-        return [((x0, y0), (mx, y0)), ((x1, y0), (mx, y0))]
     cx_in = x1 if abs(x1 - ZCX) < abs(x0 - ZCX) else x0
     cy_in = y1 if abs(y1 - ZCY) < abs(y0 - ZCY) else y0
     cx_out = x0 if cx_in == x1 else x1
@@ -678,15 +726,17 @@ def _radial_brightness(cx, cy, maxd, lo=0.10, hi=0.60):
     return g.resize((W, H), Image.BILINEAR)
 
 
-@lru_cache(maxsize=4)
-def _zones_base(has_gen):
+@lru_cache(maxsize=8)
+def _zones_base(has_gen, bg=BG):
     """Static zones background: dim radial accent fills only (no borders — the
     inner borders are drawn per-frame as the animated flow tracks). Cached per
-    gen-presence (geometry/colour don't change frame to frame)."""
-    base = Image.new("RGB", (W, H), BG)
+    (gen-presence, background) since geometry/colour don't change frame to frame."""
+    base = Image.new("RGB", (W, H), bg)
     bright = _radial_brightness(ZCX, ZCY, maxd=math.hypot(W / 2, (ZBOT - ZTOP) / 2))
     bmap = Image.merge("RGB", (bright, bright, bright))
     for key, r, _c in _quads(has_gen):
+        if key == "gen":                     # drawn separately as the goblet overlay
+            continue
         tint = ImageChops.multiply(Image.new("RGB", (W, H), C[key]), bmap)
         mask = Image.new("L", (W, H), 0)
         ImageDraw.Draw(mask).rounded_rectangle(r, ZRAD, fill=255)
@@ -694,8 +744,56 @@ def _zones_base(has_gen):
     return base
 
 
-def _zone_node(d, img, key, label, value, cx, cy, sub=None, sub_fill=SUB, volt=None, maxw=300):
-    """Zone content: icon on the left, name over power to its right, sub below."""
+def _gen_masks():
+    """(goblet, gap) alpha masks for the generator: neck/trunk + rounded body, and
+    the same silhouette grown by ZGAP to carve a clean gap from Battery/Home."""
+    nb = (ZCX - GEN_NECK_HW, ZCY, ZCX + GEN_NECK_HW, GEN_BODY_TOP + GEN_RAD)
+    bb = (ZCX - GEN_BODY_HW, GEN_BODY_TOP, ZCX + GEN_BODY_HW, ZBOT + GEN_RAD)
+    goblet = Image.new("L", (W, H), 0)
+    dg = ImageDraw.Draw(goblet)
+    dg.rectangle(nb, fill=255)
+    dg.rounded_rectangle(bb, GEN_RAD, fill=255)
+    gap = Image.new("L", (W, H), 0)
+    da = ImageDraw.Draw(gap)
+    da.rectangle((nb[0] - GEN_GAP, nb[1], nb[2] + GEN_GAP, nb[3]), fill=255)
+    da.rounded_rectangle((bb[0] - GEN_GAP, bb[1] - GEN_GAP, bb[2] + GEN_GAP, bb[3]),
+                         GEN_RAD + GEN_GAP, fill=255)
+    return goblet, gap
+
+
+def _gen_outline():
+    """Border segments (bottom_point -> top_point) tracing the visible goblet
+    outline: each body side, its flare into the neck, and the neck side up to the
+    hub. The pulse runs bottom -> top (generator feeding the inverter), matching
+    the flowing borders on every other zone."""
+    bx_l, bx_r = ZCX - GEN_BODY_HW, ZCX + GEN_BODY_HW
+    nx_l, nx_r = ZCX - GEN_NECK_HW, ZCX + GEN_NECK_HW
+    ny = ZCY + math.sqrt(max(0.0, 62 ** 2 - GEN_NECK_HW ** 2))   # neck meets the hub ring
+    segs = []
+    for bx, nx in ((bx_l, nx_l), (bx_r, nx_r)):
+        segs.append(((bx, ZBOT), (bx, GEN_BODY_TOP)))           # body side, up
+        segs.append(((bx, GEN_BODY_TOP), (nx, GEN_BODY_TOP)))   # flare, inward
+        segs.append(((nx, GEN_BODY_TOP), (nx, ny)))             # neck side, up to the hub
+    return segs
+
+
+@lru_cache(maxsize=8)
+def _gen_overlay(bg):
+    """Static generator goblet: a ZGAP-wide background ring around a radial-tinted
+    gold body+neck. Returned with its gap mask for a single masked paste per frame."""
+    goblet, gap = _gen_masks()
+    ov = Image.new("RGB", (W, H), bg)
+    bright = _radial_brightness(ZCX, ZCY, maxd=math.hypot(W / 2, (ZBOT - ZTOP) / 2))
+    bmap = Image.merge("RGB", (bright, bright, bright))
+    tint = ImageChops.multiply(Image.new("RGB", (W, H), C["gen"]), bmap)
+    ov.paste(tint, (0, 0), goblet)
+    return ov, gap
+
+
+def _zone_node(d, img, key, label, value, cx, cy, sub=None, sub_fill=SUB, volt=None,
+               maxw=300, soc=None):
+    """Zone content: icon on the left, name over power to its right, sub below.
+    `soc` (0-100) adds a charging/discharging progress bar under the sub line."""
     icon = ICONS.get(key)
     iw, ih = (icon.size if icon is not None else (0, 0))
     lf = fit(d, label, F_LBL, maxw - 90)
@@ -703,13 +801,14 @@ def _zone_node(d, img, key, label, value, cx, cy, sub=None, sub_fill=SUB, volt=N
     block = max(d.textlength(value, font=vf), d.textlength(label, font=lf))
     gap = 18 if icon is not None else 0
     left = cx - (iw + gap + block) / 2
-    hy = cy - 16                              # header centre
+    hy = cy - (26 if soc is not None else 16)   # header centre (lift a touch when a bar follows)
     if icon is not None:
         img.paste(icon, (int(left), int(hy - ih / 2)), icon)
     tx = left + iw + gap
-    d.text((tx, hy - 19), label, font=lf, fill=C[key], anchor="lm")
-    d.text((tx, hy + 19), value, font=vf, fill=TXT, anchor="lm")
-    sy = cy + 50
+    # slightly bigger gap between the name and the power value (±23 vs the old ±19)
+    d.text((tx, hy - 23), label, font=lf, fill=C[key], anchor="lm")
+    d.text((tx, hy + 23), value, font=vf, fill=TXT, anchor="lm")
+    sy = hy + 66
     if sub and volt:
         sf = fit(d, sub, F_SMB, maxw - 70)
         tw = d.textlength(sub, font=sf)
@@ -721,9 +820,16 @@ def _zone_node(d, img, key, label, value, cx, cy, sub=None, sub_fill=SUB, volt=N
         volt_pill(d, cx, sy, volt[0], volt[1])
     elif sub:
         d.text((cx, sy), sub, font=fit(d, sub, F_SMB, maxw), fill=sub_fill, anchor="mm")
+    if soc is not None:
+        bw, yb = min(260, maxw - 20), sy + 34
+        x0, x1 = cx - bw / 2, cx + bw / 2
+        d.rounded_rectangle((x0, yb - 7, x1, yb), 3.5, fill=TRACK)
+        fw = bw * max(0, min(soc, 100)) / 100
+        if fw >= 7:
+            d.rounded_rectangle((x0, yb - 7, x0 + fw, yb), 3.5, fill=C[key])
 
 
-def _zone_outage(d, ex, lang, rect):
+def _zone_outage(d, ex, lang, rect, bg=BG):
     """Compact outage badge pinned to the bottom of the Grid zone."""
     info = _outage_info(ex, lang)
     if info is None:
@@ -736,37 +842,61 @@ def _zone_outage(d, ex, lang, rect):
     tw = d.textlength(label, font=lf)
     cw = min(maxw, max(18 + tw, d.textlength(l2, font=f2)) + 36)
     y0 = rect[3] - 76
-    d.rounded_rectangle((cx - cw / 2, y0, cx + cw / 2, y0 + 58), 14, fill=BG, outline=sc, width=2)
+    d.rounded_rectangle((cx - cw / 2, y0, cx + cw / 2, y0 + 58), 14, fill=bg, outline=sc, width=2)
     gx = cx - (16 + tw) / 2
     d.ellipse((gx, y0 + 13, gx + 11, y0 + 24), fill=sc)
     d.text((gx + 18, y0 + 18), label, font=lf, fill=sc, anchor="lm")
     d.text((cx, y0 + 42), l2, font=f2, fill=TXT, anchor="mm")
 
 
-def _render_zones(img, d, v, ex, ts, stale, lbl, lang):
+def _zones_freshness(d, ts, stale, lang, rect):
+    """Freshness indicator (dot + 'Updated HH:MM:SS') pinned to the top-right of
+    the Grid zone — the zones theme has no title bar to carry it."""
+    dot = RED if stale else LIVE
+    txt = tr(lang, "nodata") if stale else tr(lang, "updated") + " " + \
+        time.strftime("%H:%M:%S", time.localtime(ts))
+    rx, ry = rect[2] - 22, rect[1] + 30
+    d.text((rx, ry), txt, font=F_SM, fill=RED if stale else SUB, anchor="rm")
+    tw = d.textlength(txt, font=F_SM)
+    d.ellipse((rx - tw - 20, ry - 6, rx - tw - 8, ry + 6), fill=dot)
+
+
+def _render_zones(img, d, v, ex, ts, stale, lbl, lang, bg=BG):
     pv, batt, grid, load = (v.get(k, 0.0) for k in ("pv", "batt", "grid", "load"))
     soc = v.get("soc", 0.0)
     gen = numf(v.get("gen")) or 0.0
     has_gen = gen_present(v, ex)
 
-    img.paste(_zones_base(has_gen), (0, 0))
+    img.paste(_zones_base(has_gen, bg), (0, 0))
     quads = {key: (r, c) for key, r, c in _quads(has_gen)}
     now = time.time()
 
-    # flow shown on the inner borders only (no cross lines): comets converge on the
-    # hub-nearest corner for inward power, radiate out for outward power.
+    # flow on the inner borders: a flowing pulse runs toward the hub-nearest corner
+    # for inward power, outward for outward power. Battery/Home meet under the hub.
     flows = {"pv": (pv, True), "grid": (grid, grid > 0), "batt": (batt, batt > 0),
              "load": (load, False)}
-    if has_gen:
-        flows["gen"] = (gen, True)
     for key, (w, inward) in flows.items():
         rect, _c = quads[key]
         active = abs(w) >= 20 and not stale
         for far, corner in _inner_edges(key, rect):
-            d.line([far, corner], fill=C[key] if active else CARD, width=4)
             if active:
                 src, dst = (far, corner) if inward else (corner, far)
-                _comets(d, src, dst, C[key], GLOW[key], now)
+                _flow_pulse(d, src, dst, C[key], GLOW[key], now)
+            else:
+                d.line([far, corner], fill=CARD, width=4)
+
+    # Generator goblet: stamp the gold body+neck (covering the Battery/Home borders
+    # that run under it), then run the flowing border up the goblet outline into
+    # the inverter, consistent with the other zones' borders.
+    if has_gen:
+        ov, gm = _gen_overlay(bg)
+        img.paste(ov, (0, 0), gm)
+        g_active = abs(gen) >= 20 and not stale
+        for lo, hi in _gen_outline():
+            if g_active:                         # generator feeds the inverter (upward)
+                _flow_pulse(d, lo, hi, C["gen"], GLOW["gen"], now)
+            else:
+                d.line([lo, hi], fill=CARD, width=4)
 
     # zone contents (icon left, name+power right, sub below)
     pv_today = numf(ex.get("pv_today"))
@@ -779,34 +909,41 @@ def _render_zones(img, d, v, ex, ts, stale, lbl, lang):
     gstatus = tr(lang, "offline") if grid_off else _grid_status(grid, lang)
     _zone_node(d, img, "grid", lbl["grid"], pw(grid), *quads["grid"][1],
                sub=gstatus, sub_fill=RED if grid_off else C["grid"], volt=gpill, maxw=560)
-    _zone_outage(d, ex, lang, quads["grid"][0])
+    _zone_outage(d, ex, lang, quads["grid"][0], bg=bg)
+
+    # with a generator, keep Battery/Home content clear of the central goblet by
+    # centring each in the space beside it (instead of the full-quadrant centre)
+    gen_edge = GEN_BODY_HW + ZGAP
+    batt_cx = (ZM + (ZCX - gen_edge)) / 2 if has_gen else quads["batt"][1][0]
+    load_cx = ((ZCX + gen_edge) + (W - ZM)) / 2 if has_gen else quads["load"][1][0]
+    batt_maxw = (ZCX - gen_edge - ZM - 24) if has_gen else (quads["batt"][0][2] - quads["batt"][0][0] - 24)
+    load_maxw = ((W - ZM) - (ZCX + gen_edge) - 24) if has_gen else (quads["load"][0][2] - quads["load"][0][0] - 24)
 
     bstate = _batt_state(batt, lang)
     batt_temp = numf(ex.get("batt_temp"))
     bsub = f"{soc:.0f}%  ·  {bstate}" + (f"  ·  {batt_temp:.0f}°C" if batt_temp is not None else "")
-    _zone_node(d, img, "batt", lbl["batt"], pw(batt), *quads["batt"][1],
-               sub=bsub, sub_fill=C["batt"], maxw=(quads["batt"][0][2] - quads["batt"][0][0] - 24))
+    _zone_node(d, img, "batt", lbl["batt"], pw(batt), batt_cx, quads["batt"][1][1],
+               sub=bsub, sub_fill=C["batt"], soc=soc, maxw=batt_maxw)
 
     load_v = numf(ex.get("load_v"))
     hpill = (f"{load_v:.0f} V", volt_color(load_v)) if load_v is not None else None
-    _zone_node(d, img, "load", lbl["load"], pw(load), *quads["load"][1],
+    _zone_node(d, img, "load", lbl["load"], pw(load), load_cx, quads["load"][1][1],
                sub=f"{tr(lang, 'today')} {pe(load_today)}" if (load_today := numf(ex.get("load_today"))) is not None else None,
-               volt=hpill, maxw=(quads["load"][0][2] - quads["load"][0][0] - 24))
+               volt=hpill, maxw=load_maxw)
 
     if has_gen:
         gen_v = numf(ex.get("gen_v"))
         genpill = (f"{gen_v:.0f} V", volt_color(gen_v)) if gen_v is not None else None
         _zone_node(d, img, "gen", lbl["gen"], pw(gen), *quads["gen"][1],
-                   volt=genpill, maxw=(2 * ZGENW - 24))
+                   volt=genpill, maxw=(2 * GEN_BODY_HW - 28))
 
-    _hub(d, img, ex, stale, lang, ZCX, ZCY)
-    _title(d, lbl)
-    _freshness(d, ts, stale, lang)
+    _hub(d, img, ex, stale, lang, ZCX, ZCY, bg=bg)
+    _zones_freshness(d, ts, stale, lang, quads["grid"][0])
 
 
 # ---- public entry point ---------------------------------------------------
 
-def render(v, ex, ts, stale, labels=None, theme="standard", lang="en"):
+def render(v, ex, ts, stale, labels=None, theme="standard", lang="en", bg=None):
     """Draw one frame and return JPEG bytes.
 
     v      -- {"pv","batt","grid","load","soc","gen"} in watts / percent
@@ -817,6 +954,7 @@ def render(v, ex, ts, stale, labels=None, theme="standard", lang="en"):
     labels -- optional {"title","pv","grid","load","batt","gen"} display-name overrides.
     theme  -- "simple" | "standard" | "zones".
     lang   -- "en" | "uk": on-diagram text + default node labels.
+    bg     -- optional canvas background colour ('#rrggbb' or 'r,g,b'); defaults to black.
     """
     if lang not in DEFAULT_LABELS_BY_LANG:
         lang = "en"
@@ -826,14 +964,15 @@ def render(v, ex, ts, stale, labels=None, theme="standard", lang="en"):
         if val and val != EN_LABELS.get(k):
             lbl[k] = val
 
-    img = Image.new("RGB", (W, H), BG)
+    bg_rgb = _hex(bg) if bg else _hex(BG)      # normalise to a concrete RGB tuple
+    img = Image.new("RGB", (W, H), bg_rgb)
     d = ImageDraw.Draw(img)
     if theme == "simple":
-        _render_simple(img, d, v, ex, ts, stale, lbl, lang)
+        _render_simple(img, d, v, ex, ts, stale, lbl, lang, bg=bg_rgb)
     elif theme == "zones":
-        _render_zones(img, d, v, ex, ts, stale, lbl, lang)
+        _render_zones(img, d, v, ex, ts, stale, lbl, lang, bg=bg_rgb)
     else:
-        _render_standard(img, d, v, ex, ts, stale, lbl, lang)
+        _render_standard(img, d, v, ex, ts, stale, lbl, lang, bg=bg_rgb)
 
     buf = io.BytesIO()
     img.save(buf, "JPEG", quality=80)

@@ -14,6 +14,7 @@ from homeassistant.helpers.event import async_track_state_change_event
 
 from . import render
 from .const import (
+    CONF_BG_COLOR,
     CONF_INVERT_BATT,
     CONF_INVERT_GRID,
     CONF_LANG,
@@ -21,6 +22,7 @@ from .const import (
     CONF_STALE_SECONDS,
     CONF_STREAM_FPS,
     CONF_THEME,
+    DEFAULT_BG_COLOR,
     DEFAULT_LANG,
     DEFAULT_NAME,
     DEFAULT_STALE_SECONDS,
@@ -31,6 +33,22 @@ from .const import (
     LABEL_FIELDS,
     ROLE_KEYS,
 )
+
+
+def _bg_hex(raw) -> str:
+    """Normalise a stored background colour to '#rrggbb'.
+
+    The config flow saves the native colour picker's [r, g, b] list; older
+    entries may hold a '#rrggbb' string. Anything unparseable falls back to the
+    default so a frame never fails over a colour."""
+    if isinstance(raw, (list, tuple)) and len(raw) == 3:
+        try:
+            return "#{:02x}{:02x}{:02x}".format(*(int(c) & 0xFF for c in raw))
+        except (TypeError, ValueError):
+            return DEFAULT_BG_COLOR
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return DEFAULT_BG_COLOR
 
 
 class NoState(Exception):
@@ -86,6 +104,7 @@ class InverterFlowCamera(Camera):
         self._invert_grid = bool(data.get(CONF_INVERT_GRID, False))
         self._theme = data.get(CONF_THEME, DEFAULT_THEME) or DEFAULT_THEME
         self._lang = data.get(CONF_LANG, DEFAULT_LANG) or DEFAULT_LANG
+        self._bg = _bg_hex(data.get(CONF_BG_COLOR, DEFAULT_BG_COLOR))
         self._stale_seconds = float(data.get(CONF_STALE_SECONDS, DEFAULT_STALE_SECONDS))
         self._fps = float(data.get(CONF_STREAM_FPS, DEFAULT_STREAM_FPS)) or DEFAULT_STREAM_FPS
 
@@ -180,7 +199,7 @@ class InverterFlowCamera(Camera):
         """Return a single rendered JPEG frame (used by snapshots & HomeKit)."""
         v, ex, ts, stale = self._collect()
         return await self.hass.async_add_executor_job(
-            render.render, v, ex, ts, stale, self._labels, self._theme, self._lang
+            render.render, v, ex, ts, stale, self._labels, self._theme, self._lang, self._bg
         )
 
     async def handle_async_mjpeg_stream(self, request: web.Request) -> web.StreamResponse:
@@ -194,7 +213,7 @@ class InverterFlowCamera(Camera):
                 t0 = time.time()
                 v, ex, ts, stale = self._collect()
                 jpg = await self.hass.async_add_executor_job(
-                    render.render, v, ex, ts, stale, self._labels, self._theme, self._lang
+                    render.render, v, ex, ts, stale, self._labels, self._theme, self._lang, self._bg
                 )
                 await response.write(
                     b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n"
